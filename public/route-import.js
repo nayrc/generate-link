@@ -18,8 +18,8 @@
   // Google Maps link parsing
   // =====================================================================
   function extractUrl(text) {
-    const m = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
-    return m ? m[0].replace(/[)\].,;]+$/, '') : null;
+    const m = String(text || '').match(/https?:\/\/[^\s<>"]+/i);                // an apostrophe can be part of a place name
+    return m ? m[0].replace(/[)\]}.,;'’]+$/, '') : null;
   }
   const isShortHost = h => /^(maps\.app\.goo\.gl|goo\.gl)$/i.test(h);
   const isGoogleHost = h => /^((www|maps)\.)?google\.(com|co\.id|co\.uk|com\.au|com\.sg|com\.my|co\.in|de|fr|nl|es|it|ca)$/i.test(h) || isShortHost(h);
@@ -129,13 +129,14 @@
 
   // Names typed in Google Maps (housing estates, shops, "Cluster X") are often not in OpenStreetMap under that exact
   // text. Try: the full text, the text without generic words, the first part before a comma, then the wider area.
-  const GENERIC = /\b(perumahan|perum|cluster|klaster|komplek|kompleks|komp|residence|residences|townhouse|jalan|jl|gang|gg|no|blok|rt|rw)\b\.?/gi;
+  const GENERIC = /\b(perumahan|perum|cluster|klaster|komplek|kompleks|komp|residence|residences|townhouse|jalan|jl|gang|gg|no|blok|rt|rw|toko|warung|kedai|depot|apotek|bengkel)\b\.?/gi;
   function queryVariants(q) {
     const base = String(q).replace(/\s+/g, ' ').trim();
     const out = [{ q: base, approx: false }];
     const add = (text, approx) => { text = text.replace(/\s+/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, ''); if (text.length > 2 && !out.some(o => o.q.toLowerCase() === text.toLowerCase())) out.push({ q: text, approx }); };
     const parts = base.split(',').map(x => x.trim()).filter(Boolean);
     add(base.replace(GENERIC, ' '), false);
+    add(base.replace(/['’`]/g, ''), false);
     if (parts.length > 1) {
       add(parts[0], false);
       add(parts[0].replace(GENERIC, ' '), false);
@@ -318,8 +319,26 @@
   // =====================================================================
   // full pipeline: Google Maps link -> raw track
   // =====================================================================
-  async function fromGoogleLink(text, opts) {
-    const o = opts || {};
+  // Some points cannot be located: Google's link carries only the name (shops, housing estates) and OpenStreetMap
+  // does not know it. Instead of failing, the page asks the person for those points (see completeGoogleLink).
+  class PendingPoints extends Error {
+    constructor(state) {
+      super('Lokasi belum ditemukan untuk: ' + state.failed.map(i => `"${state.wps[i].query}"`).join(', '));
+      this.pending = state;
+    }
+  }
+
+  // coordinates of a place from a Google Maps URL: the exact place (!3d lat !4d lon) or else the map centre (@lat,lon)
+  function coordsFromGoogleUrl(href) {
+    const d = href.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+    if (d) return { lat: +d[1], lon: +d[2] };
+    const a = href.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (a) return { lat: +a[1], lon: +a[2] };
+    const q = (() => { try { return new URL(href).searchParams.get('q') || new URL(href).searchParams.get('query'); } catch { return null; } })();
+    return q ? parseCoord(q) : null;
+  }
+
+  async function prepareGoogleLink(text, o) {
     const say = m => o.onStatus && o.onStatus(m);
     let href = extractUrl(text);
     if (!href) throw new Error('Tempel link Google Maps (diawali https://…).');
@@ -332,16 +351,24 @@
     if (parsed.waypoints.length < 2) throw new Error('Link ini belum berisi rute (butuh titik awal dan tujuan). Pastikan titik awal bukan "lokasi Anda".');
     const wps = parsed.waypoints;
     if (wps.length > 25) throw new Error('Terlalu banyak titik di link (maksimal 25).');
-    const notes = [];
-    for (const w of wps) {
+    const notes = [], failed = [];
+    for (let i = 0; i < wps.length; i++) {
+      const w = wps[i];
       if (w.lat != null) continue;
       say(`Mencari "${w.query}"…`);
-      const g = await geocode(w.query, { center: parsed.center, fetch: o.fetch, sleep: o.sleep });
-      w.lat = g.lat; w.lon = g.lon;
-      if (g.approx) notes.push(`Titik "${w.query}" tidak ditemukan persis; dipakai perkiraan lokasi "${g.approx}". Pastikan titik awal/tujuan di peta sudah sesuai.`);
+      try {
+        const g = await geocode(w.query, { center: parsed.center, fetch: o.fetch, sleep: o.sleep });
+        w.lat = g.lat; w.lon = g.lon;
+        if (g.approx) notes.push(`Titik "${w.query}" tidak ditemukan persis; dipakai perkiraan lokasi "${g.approx}". Pastikan titik awal/tujuan di peta sudah sesuai.`);
+      } catch { failed.push(i); }                                  // keep going: ask for all missing points at once
     }
+    return { wps, center: parsed.center || null, href, notes, failed };
+  }
+
+  async function finishRoute(st, o) {
+    const say = m => o.onStatus && o.onStatus(m);
     say('Menyusun rute sepeda…');
-    const r = await routeBike(wps, o.fetch);
+    const r = await routeBike(st.wps, o.fetch);
     let raw = r.coords;
     let km = 0;
     for (let i = 1; i < raw.length; i++) km += haversineKm(raw[i - 1], raw[i]);
@@ -350,11 +377,46 @@
     if (!r.hasEle) {
       try { raw = await withElevation(raw, say); } catch (e) { noElevation = true; }
     }
-    return { raw, name: routeLabel(wps), via: r.via, noElevation, notes };
+    return { raw, name: routeLabel(st.wps), via: r.via, noElevation, notes: st.notes };
+  }
+
+  async function fromGoogleLink(text, opts) {
+    const o = opts || {};
+    const st = await prepareGoogleLink(text, o);
+    if (st.failed.length) throw new PendingPoints(st);
+    return finishRoute(st, o);
+  }
+
+  // answers[i] for each unresolved point i: "lat, lng", a Google Maps link of that place (short or long), or a better name
+  async function completeGoogleLink(st, answers, opts) {
+    const o = opts || {};
+    const say = m => o.onStatus && o.onStatus(m);
+    for (const i of st.failed) {
+      const w = st.wps[i], a = String((answers && answers[i]) || '').trim();
+      if (!a) throw new Error(`Isi lokasi untuk "${w.query}".`);
+      let c = parseCoord(a);
+      const url = !c && extractUrl(a);
+      if (url) {
+        let href = url;
+        let host = ''; try { host = new URL(href).hostname; } catch { throw new Error(`Link untuk "${w.query}" tidak valid.`); }
+        if (!isGoogleHost(host)) throw new Error(`Link untuk "${w.query}" bukan link Google Maps.`);
+        if (isShortHost(host)) { say('Membuka link pendek…'); href = await resolveShortLink(href, o.fetch); }
+        c = coordsFromGoogleUrl(href);
+        if (!c) throw new Error(`Link untuk "${w.query}" tidak berisi koordinat lokasi. Buka tempatnya di Google Maps, lalu tekan Bagikan dan salin link-nya.`);
+      } else if (!c) {
+        say(`Mencari "${a}"…`);
+        const g = await geocode(a, { center: st.center, fetch: o.fetch, sleep: o.sleep });
+        c = { lat: g.lat, lon: g.lon };
+        if (g.approx) st.notes.push(`Titik "${w.query}" dipakai perkiraan lokasi "${g.approx}". Pastikan sudah sesuai.`);
+      }
+      w.lat = c.lat; w.lon = c.lon;
+    }
+    st.failed = [];
+    return finishRoute(st, o);
   }
 
   const api = { extractUrl, parseCoord, parseGoogleMapsUrl, resolveShortLink, geocode, queryVariants, routeBike, routeLabel,
-    sampleElevations, withElevation, densify, parseKML, fromGoogleLink, haversineKm, worldPx, terrarium, isShortHost, isGoogleHost };
+    sampleElevations, withElevation, densify, parseKML, fromGoogleLink, completeGoogleLink, coordsFromGoogleUrl, PendingPoints, haversineKm, worldPx, terrarium, isShortHost, isGoogleHost };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RouteImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -65,6 +65,15 @@
   .howto summary { cursor:pointer; text-align:center; }
   .howto ol { padding-left:20px; margin:10px 0 6px; }
   .howto code { background:var(--panel2); padding:1px 5px; border-radius:5px; }
+  .fixpoints { margin-top:12px; padding:14px; background:var(--panel); border:1px solid #6b5a1d; border-radius:var(--radius); }
+  .fixpoints h3 { margin:0 0 6px; font-size:16px; }
+  .fixpoints .fixitem { margin-top:12px; }
+  .fixpoints .fixitem label { display:block; font-size:14px; margin-bottom:4px; }
+  .fixpoints .fixitem label b { color:var(--accent); }
+  .fixpoints .row { display:flex; gap:8px; margin-top:14px; }
+  .fixpoints .row button:first-child { flex:1; }
+  .fixpoints details { margin-top:10px; font-size:13px; color:var(--muted); }
+  .fixpoints code { display:block; margin-top:6px; padding:8px; background:var(--panel2); border-radius:8px; word-break:break-all; font-size:11px; user-select:all; }
   #intakeProgress { margin-top:10px; padding:10px 14px; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
   #cancelIntake { margin-top:14px; }
 
@@ -264,6 +273,7 @@
     </div>
     <div id="intakeProgress" class="muted" hidden></div>
     <div id="uploadMsg"></div>
+    <div id="fixPoints" class="fixpoints" hidden></div>
   </section>
 
   <nav class="tabs" id="tabs" hidden>
@@ -735,6 +745,7 @@ function showIntake(on) {
   $('tabs').hidden = on || !track;
   $('cancelIntake').hidden = !(on && track);
   $('uploadMsg').textContent = '';
+  $('fixPoints').hidden = true;
   if (on) TABS.forEach(t => $('tab-' + t).hidden = true);
   else if (track) showTab(currentTab);
 }
@@ -783,6 +794,7 @@ async function acceptRoute({ raw, name, label, source, noElevation, via, notes }
 async function loadRouteFile(f) {
   if (!f || running) return;
   $('uploadMsg').textContent = '';
+  $('fixPoints').hidden = true;
   setIntakeBusy(true, 'Membaca file…');
   try {
     const buf = await f.arrayBuffer();
@@ -807,13 +819,49 @@ async function loadFromLink() {
   const text = $('gmLink').value.trim();
   $('uploadMsg').textContent = '';
   if (!text) { $('uploadMsg').textContent = 'Tempel link rute Google Maps dulu.'; return; }
+  $('fixPoints').hidden = true;
   setIntakeBusy(true, 'Membuka link…');
   try {
     const r = await RouteImport.fromGoogleLink(text, { onStatus: m => setIntakeBusy(true, m) });
     await acceptRoute({ raw: r.raw, name: r.name, label: r.name, source: 'link', noElevation: r.noElevation, via: r.via, notes: r.notes });
   } catch (err) {
-    $('uploadMsg').textContent = err.message;
+    if (err.pending) showFixPoints(err.pending); else $('uploadMsg').textContent = err.message;
   } finally { setIntakeBusy(false); }
+}
+
+// Some points (shops, housing estates) are not in OpenStreetMap and Google's link has no coordinates for them:
+// ask the person for those points only, then continue with the same route.
+function showFixPoints(st) {
+  const box = $('fixPoints');
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  box.innerHTML = `<h3>Lengkapi lokasi titik</h3>
+    <p class="muted">Link Google Maps tidak menyertakan koordinat untuk ${st.failed.length > 1 ? 'titik-titik' : 'titik'} ini, dan peta OpenStreetMap tidak mengenalinya. Isi lokasinya, rute langsung dilanjutkan.</p>
+    ${st.failed.map(i => `<div class="fixitem"><label for="fix${i}">Lokasi <b>${esc(st.wps[i].query)}</b></label>
+      <input type="text" id="fix${i}" data-i="${i}" placeholder="Koordinat, link tempat, atau nama jalan" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`).join('')}
+    <details><summary>Cara mengambil lokasinya di Google Maps</summary>
+      <ol><li>Buka Google Maps, cari tempat itu.</li><li>Tekan <b>Bagikan</b> lalu <b>Salin link</b>, atau tekan lama titiknya di peta dan salin angka koordinat yang muncul di kolom pencarian (contoh <code>-6.5812, 106.8703</code>).</li><li>Tempel di kolom di atas.</li></ol></details>
+    <div class="row"><button id="fixGo">Lanjutkan</button><button id="fixCancel" class="ghost small">Batal</button></div>
+    <details><summary>Detail teknis</summary><code>${esc(st.href)}</code></details>`;
+  box.hidden = false;
+  $('fixCancel').onclick = () => { box.hidden = true; };
+  $('fixGo').onclick = async () => {
+    const answers = {};
+    box.querySelectorAll('input[data-i]').forEach(inp => { answers[inp.dataset.i] = inp.value; });
+    $('uploadMsg').textContent = '';
+    setIntakeBusy(true, 'Melanjutkan…');
+    box.querySelectorAll('input,button').forEach(x => x.disabled = true);
+    try {
+      const r = await RouteImport.completeGoogleLink(st, answers, { onStatus: m => setIntakeBusy(true, m) });
+      box.hidden = true;
+      await acceptRoute({ raw: r.raw, name: r.name, label: r.name, source: 'link', noElevation: r.noElevation, via: r.via, notes: r.notes });
+    } catch (err) {
+      $('uploadMsg').textContent = err.message;                 // wrong answer: keep the panel so it can be corrected
+    } finally {
+      setIntakeBusy(false);
+      box.querySelectorAll('input,button').forEach(x => x.disabled = false);
+    }
+  };
+  const first = box.querySelector('input'); if (first) first.focus();
 }
 
 $('gpx').addEventListener('change', e => { loadRouteFile(e.target.files[0]); e.target.value = ''; });
