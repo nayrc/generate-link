@@ -20,6 +20,19 @@ npm run dev
 
 Buka http://localhost:3000.
 
+## Planner konten (`/planner`)
+
+Kalender konten untuk tim media sosial. Datanya disimpan di Supabase.
+
+1. Buat project di https://supabase.com (paket Free cukup).
+2. Buka **SQL Editor**, jalankan isi `supabase/schema.sql`.
+3. Di **Authentication**, matikan pendaftaran mandiri (*Allow new users to sign up*), lalu buat akun
+   tiap anggota lewat **Users → Add user**.
+4. Daftarkan e-mail yang sama (huruf kecil) di SQL Editor:
+   `insert into public.members (email, name) values ('nama@contoh.com', 'Nama');`
+5. Isi variabel `SUPABASE_URL` dan `SUPABASE_ANON_KEY` (kunci *anon* / *publishable*) di Vercel,
+   lalu deploy ulang. Jangan pakai kunci `service_role`.
+
 ## Tes
 
 ```bash

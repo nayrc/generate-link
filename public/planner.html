@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gowesementara — Planner</title>
+<style>
+  :root { --bg:#0e1013; --panel:#171a20; --panel2:#1f232b; --line:#2a2f39; --text:#eef0f4; --muted:#9aa1b2; --accent:#cdf227; --ink:#1b1f0a; --danger:#ff5a5f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  [hidden] { display:none !important; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:17px; flex:1; } header h1 span { color:var(--accent); } header a { color:var(--muted); text-decoration:none; }
+  main { max-width:1180px; margin:0 auto; padding:16px; }
+  button, input, select, textarea { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:10px; min-height:40px; padding:0 12px; }
+  textarea { width:100%; padding:10px 12px; resize:vertical; }
+  button { cursor:pointer; font-weight:600; }
+  button.primary, button.on { background:var(--accent); color:var(--ink); border-color:var(--accent); }
+  button.danger { color:var(--danger); }
+  input, select { width:100%; color-scheme:dark; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:10px; }
+  label > * { margin-top:4px; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:20px; max-width:380px; margin:40px auto; }
+  .msg { color:var(--danger); font-size:13px; min-height:18px; margin:8px 0 0; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+  .toolbar h2 { margin:0; font-size:18px; flex:1; min-width:160px; }
+  .grid { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px; }
+  .dow { font-size:12px; color:var(--muted); text-align:center; }
+  .day { background:var(--panel); border:1px solid var(--line); border-radius:10px; min-height:104px; padding:6px; cursor:pointer; }
+  .grid.week .day { min-height:360px; }
+  .day.out { opacity:.45; } .day.today { border-color:var(--accent); }
+  .day .n { font-size:12px; color:var(--muted); }
+  .item { display:block; width:100%; text-align:left; min-height:0; margin-top:4px; padding:4px 6px; border-radius:6px; font-size:12px; border-left:3px solid var(--c); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .grid.week .item { white-space:normal; }
+  .legend { display:flex; flex-wrap:wrap; gap:12px; margin-top:12px; font-size:12px; color:var(--muted); }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; background:var(--c); }
+  dialog { width:min(520px, calc(100vw - 24px)); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:16px; padding:20px; }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .actions { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; } .actions .danger { margin-right:auto; }
+  @media (max-width:700px) { .grid, .grid.week { grid-template-columns:1fr; } .dow, .day.out { display:none; } .day, .grid.week .day { min-height:0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Gowes<span>ementara</span> Planner</h1>
+  <a href="/">Rute gowes</a>
+  <button id="logout" hidden>Keluar</button>
+</header>
+<main>
+  <p id="boot" class="msg"></p>
+
+  <form id="login" class="box" hidden>
+    <label>E-mail <input type="email" id="email" autocomplete="username" required></label>
+    <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+    <button class="primary">Masuk</button>
+    <p class="msg" id="loginMsg"></p>
+  </form>
+
+  <section id="app" hidden>
+    <div class="toolbar">
+      <h2 id="period"></h2>
+      <button id="prev" aria-label="Sebelumnya">‹</button>
+      <button id="today">Hari ini</button>
+      <button id="next" aria-label="Berikutnya">›</button>
+      <button id="viewMonth">Bulan</button>
+      <button id="viewWeek">Minggu</button>
+      <button id="add" class="primary">＋ Konten</button>
+    </div>
+    <p class="msg" id="appMsg"></p>
+    <div class="grid" id="calendar"></div>
+    <div class="legend" id="legend"></div>
+  </section>
+</main>
+
+<dialog id="dialog">
+  <form id="card">
+    <label>Judul <input id="fTitle" maxlength="150" required></label>
+    <div class="two">
+      <label>Platform <select id="fPlatform"></select></label>
+      <label>Format <select id="fFormat"></select></label>
+      <label>Status <select id="fStatus"></select></label>
+      <label>Tanggal tayang <input type="date" id="fDate" required></label>
+    </div>
+    <label>Penanggung jawab <select id="fOwner"></select></label>
+    <label>Caption <textarea id="fCaption" rows="5" maxlength="5000"></textarea></label>
+    <label>Link aset (Google Drive, dll.) <input type="url" id="fAsset" pattern="https?://.+"></label>
+    <p class="msg" id="cardMsg"></p>
+    <div class="actions">
+      <button type="button" class="danger" id="remove">Hapus</button>
+      <button type="button" id="cancel">Batal</button>
+      <button class="primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="planner-core.js"></script>
+<script src="planner.js"></script>
+</body>
+</html>
