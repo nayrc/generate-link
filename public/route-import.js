@@ -68,11 +68,18 @@
         names.push(sgm);
       }
       const wps = names.map(toWp);
-      // coordinates that Google already resolved for named places live in the data= blob (lon = !1d, lat = !2d)
+      // The data= blob lists every waypoint in order: text Google could not resolve is "!1m0", a resolved place
+      // carries its coordinates (lon = !1d, lat = !2d). Use that so only the unresolved points need geocoding.
+      const tokens = [...data.matchAll(/!1m0(?!\d)|!1m\d+(?:!1m1!1s[^!]*)?!2m2!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g)]
+        .map(m => m[1] != null ? { lon: +m[1], lat: +m[2] } : null);
       const named = wps.filter(w => w.query != null);
-      const found = [...data.matchAll(/!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g)].map(m => ({ lon: +m[1], lat: +m[2] }));
-      if (named.length && found.length === named.length) named.forEach((w, i) => { w.lat = found[i].lat; w.lon = found[i].lon; });
-      return finish('dir', wps);
+      const resolved = tokens.filter(Boolean);
+      if (tokens.length === wps.length) wps.forEach((w, i) => { if (w.lat == null && tokens[i]) { w.lat = tokens[i].lat; w.lon = tokens[i].lon; } });
+      else if (named.length && resolved.length === named.length) named.forEach((w, i) => { w.lat = resolved[i].lat; w.lon = resolved[i].lon; });
+      const out = finish('dir', wps);
+      const c = u.pathname.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);   // map centre ~ middle of the route: used to bias place search
+      if (c) out.center = { lat: +c[1], lon: +c[2] };
+      return out;
     }
 
     if (/\/maps\/(place|search)\//.test(u.pathname) || q.get('q') || q.get('query')) return finish('place', []);
@@ -104,10 +111,51 @@
     } finally { if (timer) clearTimeout(timer); }
   }
 
-  async function geocode(query, fetchImpl) {
-    const j = await fetchJson('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(query), 15000, fetchImpl);
-    if (!j.length) throw new Error(`Tempat "${query}" tidak ditemukan.`);
-    return { lat: +j[0].lat, lon: +j[0].lon };
+  // one lookup in one service; returns {lat, lon} or null (an HTTP error counts as "not found" so the next service is tried)
+  async function lookupNominatim(q, center, fetchImpl) {
+    let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(q);
+    if (center) url += `&viewbox=${center.lon - 0.6},${center.lat + 0.6},${center.lon + 0.6},${center.lat - 0.6}&bounded=0`;   // bias, not a filter
+    try { const j = await fetchJson(url, 15000, fetchImpl); return j.length ? { lat: +j[0].lat, lon: +j[0].lon } : null; } catch { return null; }
+  }
+  async function lookupPhoton(q, center, fetchImpl) {
+    let url = 'https://photon.komoot.io/api/?limit=1&q=' + encodeURIComponent(q);
+    if (center) url += `&lat=${center.lat}&lon=${center.lon}`;
+    try {
+      const j = await fetchJson(url, 15000, fetchImpl);
+      const c = j.features && j.features[0] && j.features[0].geometry && j.features[0].geometry.coordinates;
+      return c ? { lat: +c[1], lon: +c[0] } : null;
+    } catch { return null; }
+  }
+
+  // Names typed in Google Maps (housing estates, shops, "Cluster X") are often not in OpenStreetMap under that exact
+  // text. Try: the full text, the text without generic words, the first part before a comma, then the wider area.
+  const GENERIC = /\b(perumahan|perum|cluster|klaster|komplek|kompleks|komp|residence|residences|townhouse|jalan|jl|gang|gg|no|blok|rt|rw)\b\.?/gi;
+  function queryVariants(q) {
+    const base = String(q).replace(/\s+/g, ' ').trim();
+    const out = [{ q: base, approx: false }];
+    const add = (text, approx) => { text = text.replace(/\s+/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, ''); if (text.length > 2 && !out.some(o => o.q.toLowerCase() === text.toLowerCase())) out.push({ q: text, approx }); };
+    const parts = base.split(',').map(x => x.trim()).filter(Boolean);
+    add(base.replace(GENERIC, ' '), false);
+    if (parts.length > 1) {
+      add(parts[0], false);
+      add(parts[0].replace(GENERIC, ' '), false);
+      for (let i = 1; i < parts.length - 0; i++) add(parts.slice(i).join(', '), true);        // wider area = approximate
+    }
+    return out;
+  }
+
+  async function geocode(query, opts) {
+    const o = opts || {}, center = o.center || null, f = o.fetch, pause = o.sleep || sleep;
+    const tooFar = g => center && haversineKm([g.lon, g.lat], [center.lon, center.lat]) > 250;   // a namesake on another island
+    let usedNominatim = false;
+    for (const v of queryVariants(query)) {
+      for (const svc of [lookupNominatim, lookupPhoton]) {
+        if (svc === lookupNominatim) { if (usedNominatim) await pause(1100); usedNominatim = true; }   // Nominatim: max 1 request / second
+        const g = await svc(v.q, center, f);
+        if (g && !tooFar(g)) return { lat: g.lat, lon: g.lon, approx: v.approx ? v.q : null };
+      }
+    }
+    throw new Error(`Tempat "${query}" tidak ditemukan di peta (OpenStreetMap). Coba ubah titik itu di Google Maps ke nama jalan atau tempat yang lebih umum, lalu salin link lagi, atau pakai file GPX.`);
   }
 
   async function routeBike(wps, fetchImpl) {
@@ -284,12 +332,13 @@
     if (parsed.waypoints.length < 2) throw new Error('Link ini belum berisi rute (butuh titik awal dan tujuan). Pastikan titik awal bukan "lokasi Anda".');
     const wps = parsed.waypoints;
     if (wps.length > 25) throw new Error('Terlalu banyak titik di link (maksimal 25).');
+    const notes = [];
     for (const w of wps) {
       if (w.lat != null) continue;
       say(`Mencari "${w.query}"…`);
-      const g = await geocode(w.query, o.fetch);
+      const g = await geocode(w.query, { center: parsed.center, fetch: o.fetch, sleep: o.sleep });
       w.lat = g.lat; w.lon = g.lon;
-      await sleep(1100);                                           // Nominatim usage policy: 1 request / second
+      if (g.approx) notes.push(`Titik "${w.query}" tidak ditemukan persis; dipakai perkiraan lokasi "${g.approx}". Pastikan titik awal/tujuan di peta sudah sesuai.`);
     }
     say('Menyusun rute sepeda…');
     const r = await routeBike(wps, o.fetch);
@@ -301,10 +350,10 @@
     if (!r.hasEle) {
       try { raw = await withElevation(raw, say); } catch (e) { noElevation = true; }
     }
-    return { raw, name: routeLabel(wps), via: r.via, noElevation };
+    return { raw, name: routeLabel(wps), via: r.via, noElevation, notes };
   }
 
-  const api = { extractUrl, parseCoord, parseGoogleMapsUrl, resolveShortLink, geocode, routeBike, routeLabel,
+  const api = { extractUrl, parseCoord, parseGoogleMapsUrl, resolveShortLink, geocode, queryVariants, routeBike, routeLabel,
     sampleElevations, withElevation, densify, parseKML, fromGoogleLink, haversineKm, worldPx, terrarium, isShortHost, isGoogleHost };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RouteImport = api;

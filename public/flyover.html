@@ -756,10 +756,10 @@ const cleanName = n => {
 // the title shown on stickers / summaries: what the user typed, else the route name, else "Morning Ride" etc.
 const rideTitle = () => track ? activitySummary(track).name : '';
 
-async function acceptRoute({ raw, name, label, source, noElevation, via }) {
+async function acceptRoute({ raw, name, label, source, noElevation, via, notes }) {
   const t = buildTrack(raw, cleanName(name));
   t.userTitle = '';
-  Object.assign(t, { source, noElevation: !!noElevation, via: via || null });
+  Object.assign(t, { source, noElevation: !!noElevation, via: via || null, notes: notes || [] });
   track = t;
   const a = activitySummary(track);
   $('fiName').textContent = label;
@@ -810,7 +810,7 @@ async function loadFromLink() {
   setIntakeBusy(true, 'Membuka link…');
   try {
     const r = await RouteImport.fromGoogleLink(text, { onStatus: m => setIntakeBusy(true, m) });
-    await acceptRoute({ raw: r.raw, name: r.name, label: r.name, source: 'link', noElevation: r.noElevation, via: r.via });
+    await acceptRoute({ raw: r.raw, name: r.name, label: r.name, source: 'link', noElevation: r.noElevation, via: r.via, notes: r.notes });
   } catch (err) {
     $('uploadMsg').textContent = err.message;
   } finally { setIntakeBusy(false); }
