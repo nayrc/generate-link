@@ -38,6 +38,22 @@
     return (massKg * G * bike.crr * v + 0.5 * RHO * bike.cda * v * v * v) / ETA;
   }
 
+  // Points without an elevation (null) must not count as 0 m: that invents huge climbs.
+  // raw: [[lon, lat, ele|null, ...]] -> gaps are interpolated from the neighbours (all missing -> 0).
+  function fillElevation(raw) {
+    const out = raw.map(p => p.slice());
+    let prev = -1;
+    for (let i = 0; i <= out.length; i++) {
+      if (i < out.length && !Number.isFinite(out[i][2])) continue;
+      for (let k = prev + 1; k < i; k++) {
+        const a = prev >= 0 ? out[prev][2] : null, b = i < out.length ? out[i][2] : null;
+        out[k][2] = a == null ? (b == null ? 0 : b) : b == null ? a : a + (b - a) * (k - prev) / (i - prev);
+      }
+      prev = i;
+    }
+    return out;
+  }
+
   // ---- elevation gain / loss (one rule for video, stickers and simulation) ----
   // Resample by distance (5 m), smooth +-25 m, then count only rises/falls of at least TH metres.
   // Distance based, so it does not depend on the recording rate. TH is 1 m for clean data (barometer):
@@ -253,7 +269,7 @@
     return L.join('\n');
   }
 
-  const api = { BIKES, CLIMB_STYLE, ROAD_COND, solveSpeed, flatPower, elevationGain, buildPath, routeStats, simulate, simulateAll,
+  const api = { BIKES, CLIMB_STYLE, ROAD_COND, solveSpeed, flatPower, fillElevation, elevationGain, buildPath, routeStats, simulate, simulateAll,
     detectClimbs, checkpointStep, checkpoints, fmtDuration, clock, clockText, buildSummary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SimCore = api;

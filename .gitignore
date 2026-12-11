@@ -1,5 +1,4 @@
 node_modules/
-links.json
 .env
 .env.local
 .vercel

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: generate-link
+    name: gowesementara
     env: node
     plan: free
     buildCommand: npm install

@@ -125,7 +125,7 @@
       const j = await fetchJson(`https://brouter.de/brouter?lonlats=${lonlats}&profile=trekking&alternativeidx=0&format=geojson`, 30000, fetchImpl);
       const g = j.features && j.features[0] && j.features[0].geometry;
       if (!g || !g.coordinates || g.coordinates.length < 2) throw new Error('respons kosong');
-      return { coords: g.coordinates.map(c => [c[0], c[1], c[2] || 0, null, null]), hasEle: g.coordinates.some(c => c[2]), via: 'brouter' };
+      return { coords: root.SimCore.fillElevation(g.coordinates.map(c => [c[0], c[1], c[2] ?? null, null, null])), hasEle: g.coordinates.some(c => c[2]), via: 'brouter' };
     } catch (e) { errors.push('BRouter: ' + e.message); }
     throw new Error('Layanan rute sepeda tidak merespons (' + errors.join('; ') + '). Coba lagi sebentar lagi, atau upload file GPX.');
   }
@@ -241,14 +241,14 @@
     const lines = [];
     for (const el of doc.getElementsByTagName('coordinates')) {
       const pts = el.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)).filter(a => a.length >= 2 && isFinite(a[0]) && isFinite(a[1]));
-      if (pts.length >= 2) lines.push(pts.map(a => [a[0], a[1], a[2] || 0, null, null]));
+      if (pts.length >= 2) lines.push(pts.map(a => [a[0], a[1], a[2] ?? null, null, null]));
     }
     for (const el of doc.getElementsByTagNameNS('*', 'coord')) {   // gx:Track
       const a = el.textContent.trim().split(/\s+/).map(Number);
       if (a.length >= 2 && isFinite(a[0]) && isFinite(a[1]) && el.parentNode) {
         let tr = lines.find(l => l.owner === el.parentNode);
         if (!tr) { tr = []; tr.owner = el.parentNode; lines.push(tr); }
-        tr.push([a[0], a[1], a[2] || 0, null, null]);
+        tr.push([a[0], a[1], a[2] ?? null, null, null]);
       }
     }
     const usable = lines.filter(l => l.length >= 2);
@@ -264,7 +264,7 @@
       raw = usable.reduce((a, b) => len(b) > len(a) ? b : a);
     }
     const nameEl = doc.getElementsByTagName('name')[0];
-    return { raw, name: nameEl ? nameEl.textContent.trim() : '' };
+    return { raw: root.SimCore.fillElevation(raw), name: nameEl ? nameEl.textContent.trim() : '' };
   }
 
   // =====================================================================

@@ -1,14 +1,17 @@
 {
-  "name": "generate-link",
+  "name": "gowesementara",
   "version": "1.0.0",
-  "description": "Shortlink generator web app",
+  "description": "Gowesementara: simulasi gowes, video flyover, dan stiker aktivitas",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "dependencies": {
-    "express": "^4.18.2",
-    "nanoid": "^3.3.7"
+    "express": "^4.18.2"
   }
 }
