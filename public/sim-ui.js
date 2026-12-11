@@ -93,6 +93,7 @@
   function renderNotice() {
     const lines = [];
     if (lastTrack.noElevation) lines.push('Data elevasi tidak bisa diambil, jadi tanjakan tidak diperhitungkan (rute dianggap datar). Coba muat ulang rute.');
+    for (const n of lastTrack.notes || []) lines.push(n);
     if (lastTrack.source === 'link') lines.push('Rute disusun dari link Google Maps mengikuti jalan sepeda OpenStreetMap, jadi bisa sedikit berbeda dari rute Google.');
     const n = el('simNotice');
     n.hidden = !lines.length;
