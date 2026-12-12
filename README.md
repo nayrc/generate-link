@@ -33,6 +33,11 @@ Kalender konten untuk tim media sosial. Datanya disimpan di Supabase.
 5. Isi variabel `SUPABASE_URL` dan `SUPABASE_ANON_KEY` (kunci *anon* / *publishable*) di Vercel,
    lalu deploy ulang. Jangan pakai kunci `service_role`.
 
+## Ubah rasio video (`/resize`)
+
+Mengubah video ke 4:5, 3:4, 1:1, atau 9:16 (dipotong atau diberi latar blur). Diproses di browser
+(Chrome/Edge), tidak diunggah ke server.
+
 ## Tes
 
 ```bash
