@@ -156,6 +156,10 @@
   #shareBar .actions button { flex:1; }
   #shareMsg { text-align:center; }
 
+  .manual { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  .manual label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; justify-content:flex-end; gap:4px; }
+  #manual { margin-bottom:12px; }
+
   /* ---------- simulation ---------- */
   .sim-layout { display:grid; gap:12px; grid-template-columns:minmax(0, 1fr); }
   .sim-settings, .sim-results { min-width:0; }
@@ -488,6 +492,16 @@
         <button class="chip" data-theme="dark"><i style="background:#26331f;border:1px solid #556"></i>Dark</button>
         <button class="chip" data-theme="sand"><i style="background:#e8dfd2"></i>Sand</button>
       </div>
+      <details class="group" id="manual">
+        <summary>Samakan angka dengan Strava</summary>
+        <p class="muted">Ketik angka dari Strava. Kolom yang kosong tetap dihitung dari file rute.</p>
+        <div class="manual">
+          <label>Jarak (km)<input type="text" id="ovKm" inputmode="decimal" placeholder="55.66"></label>
+          <label>Tanjakan (m)<input type="text" id="ovGain" inputmode="numeric" placeholder="530"></label>
+          <label>Waktu gerak (j:mm:dd)<input type="text" id="ovTime" placeholder="2:42:14"></label>
+          <label>Kecepatan rata-rata (km/h)<input type="text" id="ovKmh" inputmode="decimal" placeholder="otomatis"></label>
+        </div>
+      </details>
       <div id="cards"></div>
       <div class="actionbar" id="shareBar">
         <div class="status" id="shareMsg"></div>
@@ -785,6 +799,7 @@ async function acceptRoute({ raw, name, label, source, noElevation, via, notes }
   $('download').hidden = true;
   $('gmLink').value = '';
   $('rideTitle').value = '';
+  for (const id of ['ovKm', 'ovGain', 'ovTime', 'ovKmh']) $(id).value = '';
   $('rideTitle').placeholder = activitySummary(track).name;
   pendingFit = true;
   showIntake(false);
@@ -1483,9 +1498,12 @@ function activitySummary(t) {
   const start = hasTime ? new Date(c[0][3]) : null;
   const h = start ? start.getHours() : 7;
   const defName = h < 5 ? 'Night Ride' : h < 11 ? 'Morning Ride' : h < 14 ? 'Lunch Ride' : h < 18 ? 'Afternoon Ride' : h < 21 ? 'Evening Ride' : 'Night Ride';
+  // numbers typed by hand (e.g. copied from Strava) win over the ones computed from the file
+  const o = t.override || {};
+  const km = o.km ?? t.total, movingSec = o.moving ?? (moving || null);
   return {
-    km: t.total, hasEle, gain, maxEle, moving: moving || null,
-    kmh: moving ? t.total / (moving / 3600) : null,
+    km, hasEle: hasEle || o.gain != null, gain: o.gain ?? gain, maxEle: hasEle ? maxEle : null, moving: movingSec,
+    kmh: o.kmh ?? (movingSec ? km / (movingSec / 3600) : null),
     avgHr: hrs.length ? hrs.reduce((a, b) => a + b, 0) / hrs.length : null,
     maxHr: hrs.length ? Math.max(...hrs) : null,
     start, name: (t.userTitle || '').trim() || t.name || defName
@@ -1499,10 +1517,24 @@ function statList(a) {
   if (a.hasEle) out.push({ label: 'Elev Gain', value: `${Math.round(a.gain)} m` });
   if (a.moving) out.push({ label: 'Time', value: fmtDur(a.moving) });
   if (a.kmh) out.push({ label: 'Speed', value: `${a.kmh.toFixed(1)} km/h` });
-  if (a.hasEle) out.push({ label: 'Max Elev', value: `${Math.round(a.maxEle)} m` });
+  if (a.maxEle != null && a.hasEle) out.push({ label: 'Max Elev', value: `${Math.round(a.maxEle)} m` });
   if (a.avgHr) out.push({ label: 'Avg HR', value: `${Math.round(a.avgHr)} bpm` });
   return out;
 }
+
+// ---- manual numbers for the stickers ----
+const numberOf = text => { const n = Number(text.trim().replace(',', '.')); return text.trim() && n >= 0 ? n : null; };
+// "2:42:14" or "2:42" (hours:minutes) -> seconds
+const secondsOf = text => {
+  const m = /^(\d{1,3}):([0-5]?\d)(?::([0-5]?\d))?$/.exec(text.trim());
+  return m ? +m[1] * 3600 + +m[2] * 60 + +(m[3] || 0) : null;
+};
+const OVERRIDES = { ovKm: ['km', numberOf], ovGain: ['gain', numberOf], ovTime: ['moving', secondsOf], ovKmh: ['kmh', numberOf] };
+for (const [id, [key, parse]] of Object.entries(OVERRIDES)) $(id).addEventListener('input', () => {
+  if (!track) return;
+  track.override = { ...track.override, [key]: parse($(id).value) ?? undefined };
+  refreshStickers();
+});
 
 // ---- drawing helpers (all sizes relative to a 1080 px wide sticker) ----
 const brandText = () => ($('brand').value || '').trim();
